@@ -231,7 +231,7 @@ test('pid resolution falls back to a unique title+duration match', async () => {
     assert.deepEqual(row.row, ['-9007199254740993', 1, '101']);
 });
 
-test('unresolvable tracks produce an error, not a wrong link', async () => {
+test('unresolvable tracks are queued, never linked to a wrong pid', async () => {
     const fixture = await makeLibraryFixture();
     const { store, service } = makeHarness({
         files: { [LIB_PATH]: fixture },
@@ -242,10 +242,46 @@ test('unresolvable tracks produce an error, not a wrong link', async () => {
 
     const res = await service.setCoverArt([0], { name: 'cover.png' });
     assert.equal(res.applied.length, 0);
-    assert.equal(res.errors.length, 1);
-    assert.match(res.errors[0], /could not resolve item\.pid/);
-    // nothing was written
+    assert.equal(res.queued, 1, 'deferred for a save-time retry instead of failing');
+    // nothing was written, nothing was linked to a wrong pid
     assert.equal(store.has(`${ART_DIR}/ArtworkDB`), false);
     const row = await readItemRow(store.get(LIB_PATH), "'42'");
     assert.deepEqual(row.row, ['42', 0, '0']);
+
+    // A Save while the track is still missing keeps it queued and writes nothing.
+    await service.applyPending();
+    assert.equal(store.has(`${ART_DIR}/ArtworkDB`), false);
+    const row2 = await readItemRow(store.get(LIB_PATH), "'42'");
+    assert.deepEqual(row2.row, ['42', 0, '0']);
+});
+
+test('cover queued while the upload is pending links on the next Save', async () => {
+    const fixture = await makeLibraryFixture();
+    const { store, service } = makeHarness({
+        files: { [LIB_PATH]: fixture },
+        trackJson: {
+            0: '{"dbid":7777777777777777777,"title":"Fresh Upload","tracklen":123000,"ipod_path":"iPod_Control/Music/F01/new.mp3"}',
+        },
+    });
+
+    // Apply right after uploading: the track is in the parsed binary list, but
+    // its item.pid doesn't exist in Library.itdb until Save regenerates the DBs.
+    const res = await service.setCoverArt([0], { name: 'cover.png' });
+    assert.equal(res.applied.length, 0, 'cannot resolve yet');
+    assert.equal(res.queued, 1, 'queued instead of lost');
+    assert.equal(store.has(`${ART_DIR}/ArtworkDB`), false, 'nothing written yet');
+
+    // Save: the upload commits and the databases now contain the new item.
+    store.set(LIB_PATH, await makeLibraryFixture([['7777777777777777777', 'Fresh Upload']]));
+    await service.applyPending();
+
+    assert.ok(store.has(`${ART_DIR}/ArtworkDB`), 'cover attached after Save');
+    const row = await readItemRow(store.get(LIB_PATH), "'7777777777777777777'");
+    assert.deepEqual(row.row, ['7777777777777777777', 1, '101'], 'linked to the correct pid');
+
+    // Idempotent: a second Save must not double-append frames.
+    await service.applyPending();
+    for (const { id, slot } of FORMATS) {
+        assert.equal(store.get(`${ART_DIR}/F${id}_1.ithmb`).length, slot);
+    }
 });
