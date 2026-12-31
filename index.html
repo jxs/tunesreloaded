@@ -616,6 +616,14 @@
             border-color: var(--accent-orange);
         }
 
+        /* Hint line under a disabled/hinted field (metadata editor) */
+        .metadata-hint {
+            margin-top: 6px;
+            font-size: 11px;
+            color: var(--text-mid);
+            line-height: 1.4;
+        }
+
         /* Progress bar */
         .progress-bar {
             width: 100%;
@@ -1050,6 +1058,38 @@
         </div>
         <div class="context-menu-item" id="contextSetCoverArt" style="display: none;">
             Set Cover Art…
+        </div>
+        <div class="context-menu-item" id="contextEditMetadata" style="display: none;">
+            Edit Metadata…
+        </div>
+    </div>
+
+    <!-- Edit metadata (context menu → "Edit Metadata…")
+         Placed BEFORE #coverArtModal so the cover picker (same z-index,
+         later in the DOM) stacks above it when opened from here. -->
+    <div class="modal-overlay" id="metadataModal">
+        <div class="modal" style="max-width: 440px;">
+            <h2 id="metadataHeading">Edit Metadata</h2>
+            <p id="metadataTrackInfo">Editing 1 track.</p>
+            <div class="form-group">
+                <label for="metadataTitle">Title</label>
+                <input type="text" id="metadataTitle" autocomplete="off">
+                <div class="metadata-hint" id="metadataTitleHint" style="display: none;"></div>
+            </div>
+            <div class="form-group">
+                <label for="metadataArtist">Artist</label>
+                <input type="text" id="metadataArtist" autocomplete="off">
+            </div>
+            <div class="form-group">
+                <label for="metadataAlbum">Album</label>
+                <input type="text" id="metadataAlbum" autocomplete="off">
+            </div>
+            <div id="metadataStatus" style="display: none; margin-top: 8px; font-size: 13px; line-height: 1.45;"></div>
+            <div class="modal-actions">
+                <button type="button" class="btn btn-secondary" id="metadataCoverBtn" style="margin-right: auto;">Cover Art…</button>
+                <button type="button" class="btn btn-secondary" id="metadataCancelBtn">Cancel</button>
+                <button type="button" class="btn btn-primary" id="metadataApplyBtn">Apply</button>
+            </div>
         </div>
     </div>
 

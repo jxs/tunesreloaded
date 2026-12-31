@@ -121,6 +121,15 @@ export function createContextMenu({
             }
         });
 
+        // --- Edit metadata ("Edit Metadata…") ---------------------------------
+        const editMetadataBtn = document.getElementById('contextEditMetadata');
+        editMetadataBtn?.addEventListener('click', () => {
+            if (state.type === 'track' && state.trackIds?.length) {
+                actions?.openMetadataEditor?.(state.trackIds);
+                hideContextMenu();
+            }
+        });
+
         // --- Cover art ("Set Cover Art…") -------------------------------------
         const setCoverBtn = document.getElementById('contextSetCoverArt');
         const coverFileInput = document.getElementById('coverFileInput');
@@ -156,9 +165,14 @@ export function createContextMenu({
             if (coverPreview) coverPreview.innerHTML = '<span class="artwork-placeholder">No image<br>selected</span>';
         }
 
-        function openCoverModal() {
-            if (state.type !== 'track' || !state.trackIds?.length) return;
-            cover.trackIds = [...state.trackIds];
+        function openCoverModal(trackIds) {
+            // Explicit selection (e.g. the metadata editor's "Cover Art…"
+            // button) wins; otherwise fall back to the context-menu state.
+            const ids = Array.isArray(trackIds) && trackIds.length
+                ? trackIds
+                : (state.type === 'track' ? state.trackIds : []);
+            if (!ids?.length) return;
+            cover.trackIds = [...ids];
             hideContextMenu();
             cover.file = null;
             if (cover.previewUrl) {
@@ -174,6 +188,10 @@ export function createContextMenu({
             setCoverStatus('');
             coverModal?.classList.add('show');
         }
+
+        // Global hook (same convention as __tr_contextMenuClickHandler) so the
+        // metadata editor can open this picker for an explicit selection.
+        globalThis.__tr_openCoverModal = (trackIds) => openCoverModal(trackIds);
 
         // Shared entry point for all three image sources: file picker, URL, paste.
         function loadImageSource(file) {
@@ -340,6 +358,8 @@ export function createContextMenu({
             removeFromPlaylistBtn.style.display = 'none';
             const setCoverBtn = document.getElementById('contextSetCoverArt');
             if (setCoverBtn) setCoverBtn.style.display = 'none';
+            const editMetadataBtn = document.getElementById('contextEditMetadata');
+            if (editMetadataBtn) editMetadataBtn.style.display = 'none';
 
             showContextMenu(e.pageX, e.pageY);
         });
@@ -402,6 +422,18 @@ export function createContextMenu({
                     setCoverBtn.textContent = trackIds.length > 1
                         ? `Set Cover Art for ${trackIds.length} Tracks…`
                         : 'Set Cover Art…';
+                }
+            }
+
+            // Edit metadata: same gating as the cover item (v1).
+            const editMetadataBtn = document.getElementById('contextEditMetadata');
+            if (editMetadataBtn) {
+                const showEdit = Boolean(typeof isArtworkSupported === 'function' && isArtworkSupported());
+                editMetadataBtn.style.display = showEdit ? 'block' : 'none';
+                if (showEdit) {
+                    editMetadataBtn.textContent = trackIds.length > 1
+                        ? `Edit Metadata for ${trackIds.length} Tracks…`
+                        : 'Edit Metadata…';
                 }
             }
 

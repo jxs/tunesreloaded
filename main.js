@@ -16,6 +16,7 @@ import { createTranscodePool } from './modules/transcode.js';
 import { createTrackSelection } from './modules/trackSelection.js';
 import { createArtworkService } from './modules/artworkService.js';
 import { createMiniThumbController } from './modules/miniThumb.js';
+import { createMetadataEditor } from './modules/metadataEditor.js';
 
 /**
  * TunesReloaded - module entrypoint
@@ -200,6 +201,14 @@ const trackOps = createTrackOps({
 });
 
 const trackSelection = createTrackSelection({ appState, log });
+
+// "Edit Metadata…" dialog — writes through ipod_update_track (in-memory only
+// until the user presses Save Database).
+const metadataEditor = createMetadataEditor({
+    log,
+    wasm,
+    refreshCurrentView: () => refreshCurrentView(),
+});
 
 const syncPipeline = createSyncPipeline({
     appState,
@@ -531,6 +540,7 @@ const contextMenu = createContextMenu({
         removeTrackFromPlaylist: trackOps.removeTrackFromPlaylist,
         removeTracksFromPlaylist: trackOps.removeTracksFromPlaylist,
         setCoverArt: artworkService.setCoverArt,
+        openMetadataEditor: (trackIds) => metadataEditor.open(trackIds),
     }
 });
 
@@ -593,6 +603,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     contextMenu.attachPlaylistContextMenus();
     contextMenu.attachTrackContextMenus();
     trackSelection.attach();
+    metadataEditor.init();
 
     const ok = await wasm.initWasm();
     appState.wasmReady = ok;
