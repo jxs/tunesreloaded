@@ -4,9 +4,13 @@ export function createContextMenu({
     getCurrentPlaylistIndex,
     getSelectedTrackIds,
     ensureTrackSelected,
+    isArtworkSupported,
     actions
 }) {
     const state = { type: null, playlistIndex: null, trackIds: [] };
+
+    // Cover-art picker state ("Set Cover Art…")
+    const cover = { trackIds: [], file: null, previewUrl: null, busy: false };
 
     function showContextMenu(x, y) {
         const menu = document.getElementById('contextMenu');
@@ -115,6 +119,85 @@ export function createContextMenu({
             }
         });
 
+        // --- Cover art ("Set Cover Art…") -------------------------------------
+        const setCoverBtn = document.getElementById('contextSetCoverArt');
+        const coverFileInput = document.getElementById('coverFileInput');
+        const coverModal = document.getElementById('coverArtModal');
+        const coverPreview = document.getElementById('coverArtPreview');
+        const coverTrackInfo = document.getElementById('coverArtTrackInfo');
+        const coverApplyBtn = document.getElementById('coverArtApplyBtn');
+        const coverCancelBtn = document.getElementById('coverArtCancelBtn');
+
+        function closeCoverModal() {
+            if (cover.previewUrl) {
+                URL.revokeObjectURL(cover.previewUrl);
+                cover.previewUrl = null;
+            }
+            cover.file = null;
+            cover.trackIds = [];
+            if (coverApplyBtn) coverApplyBtn.disabled = false;
+            coverModal?.classList.remove('show');
+            if (coverFileInput) coverFileInput.value = '';
+            if (coverPreview) coverPreview.innerHTML = '<span class="artwork-placeholder">No image<br>selected</span>';
+        }
+
+        if (setCoverBtn && coverFileInput && coverModal) {
+            setCoverBtn.addEventListener('click', () => {
+                if (state.type !== 'track' || !state.trackIds?.length) return;
+                cover.trackIds = [...state.trackIds];
+                hideContextMenu();
+                coverFileInput.value = '';
+                coverFileInput.click();
+            });
+
+            coverFileInput.addEventListener('change', () => {
+                const file = coverFileInput.files?.[0];
+                if (!file || cover.trackIds.length === 0) return;
+                cover.file = file;
+                if (cover.previewUrl) URL.revokeObjectURL(cover.previewUrl);
+                cover.previewUrl = URL.createObjectURL(file);
+                const n = cover.trackIds.length;
+                if (coverTrackInfo) {
+                    coverTrackInfo.textContent = `${file.name} → ${n} track${n !== 1 ? 's' : ''}`;
+                }
+                if (coverPreview) coverPreview.innerHTML = '';
+                const img = document.createElement('img');
+                img.src = cover.previewUrl;
+                img.alt = 'Cover preview';
+                coverPreview?.appendChild(img);
+                coverModal.classList.add('show');
+            });
+
+            // Click the preview to pick a different image.
+            coverPreview?.addEventListener('click', () => {
+                if (cover.busy) return;
+                coverFileInput.value = '';
+                coverFileInput.click();
+            });
+
+            coverCancelBtn?.addEventListener('click', closeCoverModal);
+            coverApplyBtn?.addEventListener('click', async () => {
+                if (cover.busy || !cover.file) return;
+                cover.busy = true;
+                if (coverApplyBtn) coverApplyBtn.disabled = true;
+                try {
+                    await actions?.setCoverArt?.(cover.trackIds, cover.file);
+                } catch (e) {
+                    log?.(`Set cover art failed: ${e?.message || e}`, 'error');
+                } finally {
+                    cover.busy = false;
+                    closeCoverModal();
+                }
+            });
+
+            // Escape closes the picker (unless an apply is in flight).
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && coverModal.classList.contains('show') && !cover.busy) {
+                    closeCoverModal();
+                }
+            });
+        }
+
         // Close on outside click (install once)
         if (!globalThis.__tr_contextMenuClickHandler) {
             globalThis.__tr_contextMenuClickHandler = (e) => {
@@ -164,6 +247,8 @@ export function createContextMenu({
             deleteTrackBtn.style.display = 'none';
             addToPlaylistBtn.style.display = 'none';
             removeFromPlaylistBtn.style.display = 'none';
+            const setCoverBtn = document.getElementById('contextSetCoverArt');
+            if (setCoverBtn) setCoverBtn.style.display = 'none';
 
             showContextMenu(e.pageX, e.pageY);
         });
@@ -216,6 +301,18 @@ export function createContextMenu({
             const currentIdx = getCurrentPlaylistIndex?.() ?? -1;
             const showRemove = currentIdx >= 0 && currentIdx < playlists.length && !playlists[currentIdx].is_master;
             removeFromPlaylistBtn.style.display = showRemove ? 'block' : 'none';
+
+            // Cover art: only on SQLite-layout devices (nano 6G/7G).
+            const setCoverBtn = document.getElementById('contextSetCoverArt');
+            if (setCoverBtn) {
+                const showCover = Boolean(typeof isArtworkSupported === 'function' && isArtworkSupported());
+                setCoverBtn.style.display = showCover ? 'block' : 'none';
+                if (showCover) {
+                    setCoverBtn.textContent = trackIds.length > 1
+                        ? `Set Cover Art for ${trackIds.length} Tracks…`
+                        : 'Set Cover Art…';
+                }
+            }
 
             showContextMenu(e.pageX, e.pageY);
         });

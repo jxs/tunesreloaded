@@ -22,6 +22,11 @@ function patchSysInfoExtended(plistString) {
 }
 
 export function createFsSync({ log, wasm, mountpoint = '/iPod' }) {
+    // True when the connected volume uses the modern SQLite layout
+    // (iTunes Library.itlp etc. — nano 6G/7G). Set while syncing device → VFS;
+    // gates the cover-art UI and the Artwork/ directory sync.
+    let sqliteLayout = false;
+
     function getFS() {
         const Module = wasm.getModule();
         return Module?.FS;
@@ -161,6 +166,7 @@ export function createFsSync({ log, wasm, mountpoint = '/iPod' }) {
         log('Syncing iPod files to virtual filesystem...');
         const FS = getFS();
         if (!FS) throw new Error('WASM FS not ready');
+        sqliteLayout = false;
 
         const iPodControlHandle = await handle.getDirectoryHandle('iPod_Control', { create: false });
         const iTunesHandle = await iPodControlHandle.getDirectoryHandle('iTunes', { create: false });
@@ -220,22 +226,37 @@ export function createFsSync({ log, wasm, mountpoint = '/iPod' }) {
         try {
             const itlpDir = await iTunesHandle.getDirectoryHandle('iTunes Library.itlp', { create: false });
             await copyDirToVfs(itlpDir, `${mountpoint}/iPod_Control/iTunes/iTunes Library.itlp`);
+            sqliteLayout = true;
             log('Synced: iTunes Library.itlp (sqlite databases)', 'info');
         } catch (_) {
             // fall through — try alternate names
             try {
                 const itunesLibDir = await iTunesHandle.getDirectoryHandle('iTunes Library', { create: false });
                 await copyDirToVfs(itunesLibDir, `${mountpoint}/iPod_Control/iTunes/iTunes Library`);
+                sqliteLayout = true;
                 log('Synced: iTunes Library (sqlite databases)', 'info');
             } catch (_2) {
                 // As a last resort, try iTunesControl (older docs / some devices).
                 try {
                     const ctrlDir = await iTunesHandle.getDirectoryHandle('iTunesControl', { create: false });
                     await copyDirToVfs(ctrlDir, `${mountpoint}/iPod_Control/iTunes/iTunesControl`);
+                    sqliteLayout = true;
                     log('Synced: iTunesControl (sqlite databases)', 'info');
                 } catch (_3) {
                     // fine on classic models
                 }
+            }
+        }
+
+        // Cover artwork (ArtworkDB + F*.ithmb) — only on SQLite-layout devices;
+        // classic (binary iTunesDB) devices keep their own artwork pipeline.
+        if (sqliteLayout) {
+            try {
+                const artworkHandle = await iPodControlHandle.getDirectoryHandle('Artwork', { create: false });
+                await copyDirToVfs(artworkHandle, `${mountpoint}/iPod_Control/Artwork`);
+                log('Synced: iPod_Control/Artwork (cover artwork)', 'info');
+            } catch (_) {
+                log('iPod_Control/Artwork not present yet (virgin volume) — it will be created when a cover is set', 'info');
             }
         }
 
@@ -449,11 +470,80 @@ export function createFsSync({ log, wasm, mountpoint = '/iPod' }) {
             }
         }
 
+        // Sync cover artwork (ArtworkDB + F*.ithmb) back to the device.
+        // Only present for SQLite-layout volumes (copied in at connect time).
+        const artVfsPath = `${mountpoint}/iPod_Control/Artwork`;
+        let artEntries = [];
+        try {
+            artEntries = FS.readdir(artVfsPath).filter(n => n !== '.' && n !== '..');
+        } catch (_) {
+            // No Artwork dir in VFS — classic layout or no covers yet.
+        }
+        if (artEntries.length > 0) {
+            log('Syncing cover artwork (iPod_Control/Artwork)', 'info');
+            let artDir;
+            try {
+                artDir = await iPodControlHandle.getDirectoryHandle('Artwork', { create: true });
+            } catch (e) {
+                log(`Failed to open iPod_Control/Artwork on iPod: ${e.message}`, 'error');
+                errorCount += 1;
+            }
+            if (artDir) {
+                const artRes = await syncVirtualDirToReal(artDir, artVfsPath);
+                syncedCount += artRes.synced;
+                errorCount += artRes.failed;
+                done += artRes.synced + artRes.failed;
+            }
+        }
+
         const total = done;
         const percent = 100;
         try { onProgress?.({ phase: 'ipod', current: total, total, percent, detail: 'done' }); } catch (_) {}
 
         return { ok: errorCount === 0, errorCount, syncedCount, skippedCount: 0 };
+    }
+
+    /**
+     * Recursively write a VFS directory tree back to a real device directory.
+     * Returns counts of synced/failed files.
+     */
+    async function syncVirtualDirToReal(realDirHandle, virtualDirPath) {
+        const FS = getFS();
+        const result = { synced: 0, failed: 0 };
+        if (!FS) return result;
+
+        let names = [];
+        try {
+            names = FS.readdir(virtualDirPath).filter(n => n !== '.' && n !== '..');
+        } catch (_) {
+            return result;
+        }
+
+        for (const name of names) {
+            const childVfs = `${virtualDirPath}/${name}`;
+            try {
+                const stat = FS.stat(childVfs);
+                if (FS.isDir(stat.mode)) {
+                    let subReal;
+                    try {
+                        subReal = await realDirHandle.getDirectoryHandle(name, { create: true });
+                    } catch (_) {
+                        result.failed += 1;
+                        continue;
+                    }
+                    const sub = await syncVirtualDirToReal(subReal, childVfs);
+                    result.synced += sub.synced;
+                    result.failed += sub.failed;
+                } else {
+                    const ok = await syncVirtualFileToRealInternal(realDirHandle, childVfs, name, false);
+                    if (ok) result.synced += 1;
+                    else result.failed += 1;
+                }
+            } catch (_) {
+                result.failed += 1;
+            }
+        }
+        return result;
     }
 
     async function syncVirtualFileToRealInternal(realDirHandle, virtualPath, fileName, optional = false) {
@@ -564,6 +654,8 @@ export function createFsSync({ log, wasm, mountpoint = '/iPod' }) {
         reserveVirtualPath,
         deleteFileFromIpodRelativePath,
         reSignDatabaseFiles,
+        /** True when the connected device uses the SQLite (nano 6G/7G) layout. */
+        hasSqliteLayout: () => sqliteLayout,
     };
 }
 
