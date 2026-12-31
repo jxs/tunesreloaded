@@ -20,6 +20,7 @@ export function sqlModule() {
  *   album(pid, artwork_status, artwork_item_pid)
  *
  * Pids deliberately include values that cannot survive a JS Number round-trip.
+ * `extraItems`: [pid, title, total_time_ms?] triples (duration defaults to 100000).
  */
 export async function makeLibraryFixture(extraItems = []) {
     const SQL = await sqlModule();
@@ -43,9 +44,9 @@ export async function makeLibraryFixture(extraItems = []) {
         ('-9007199254740993', 'Song B', 300000, 888),
         ('9007199254740993', 'Song C', 400000, 777),
         ('43', 'Song A', 200000, 888);`);
-    for (const [pid, title] of extraItems) {
+    for (const [pid, title, durationMs = 100000] of extraItems) {
         db.run(`INSERT INTO item (pid, title, total_time_ms, album_pid)
-            VALUES ('${pid}', '${title}', 100000, 777);`);
+            VALUES ('${pid}', '${title}', ${durationMs}, 777);`);
     }
     const bytes = new Uint8Array(db.export());
     db.close();
