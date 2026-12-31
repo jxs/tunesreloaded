@@ -14,6 +14,7 @@ import { createTrackOps } from './modules/trackOps.js';
 import { createSyncPipeline } from './modules/syncPipeline.js';
 import { createTranscodePool } from './modules/transcode.js';
 import { createTrackSelection } from './modules/trackSelection.js';
+import { createArtworkService } from './modules/artworkService.js';
 
 /**
  * TunesReloaded - module entrypoint
@@ -30,6 +31,7 @@ const fsSync = createFsSync({ log, wasm, mountpoint: '/iPod' });
 const paths = createPaths({ wasm, mountpoint: '/iPod' });
 const firewireSetup = createFirewireSetup({ log });
 const modals = createModalManager();
+const artworkService = createArtworkService({ log, wasm, fsSync, paths, mountpoint: '/iPod' });
 
 const ipodMonitor = createIpodConnectionMonitor({
     appState,
@@ -201,6 +203,7 @@ const syncPipeline = createSyncPipeline({
     getFiletypeFromName,
     formatDuration,
     firewireSetup,
+    artworkService,
 });
 
 // === Connect / FS ===
@@ -497,6 +500,7 @@ const contextMenu = createContextMenu({
     getCurrentPlaylistIndex: () => appState.currentPlaylistIndex,
     getSelectedTrackIds: () => appState.selectedTrackIds,
     ensureTrackSelected: (trackId) => trackSelection.ensureTrackSelected(trackId),
+    isArtworkSupported: () => artworkService.isSupported(),
     actions: {
         deletePlaylist,
         deleteTrack: trackOps.deleteTrack,
@@ -505,6 +509,7 @@ const contextMenu = createContextMenu({
         addTracksToPlaylist: trackOps.addTracksToPlaylist,
         removeTrackFromPlaylist: trackOps.removeTrackFromPlaylist,
         removeTracksFromPlaylist: trackOps.removeTracksFromPlaylist,
+        setCoverArt: artworkService.setCoverArt,
     }
 });
 

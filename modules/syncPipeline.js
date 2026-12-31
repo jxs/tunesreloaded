@@ -14,6 +14,7 @@ export function createSyncPipeline({
     getFiletypeFromName,
     formatDuration,
     firewireSetup,
+    artworkService,
 } = {}) {
     function setUploadModalState({ title, status, detail, percent, showOk, okLabel } = {}) {
         const titleEl = document.getElementById('uploadTitle');
@@ -268,6 +269,18 @@ export function createSyncPipeline({
                 } catch (e) {
                     log?.(`hashAB re-sign failed: ${e?.message || e}`, 'warning');
                 }
+            }
+        }
+
+        // 2c) Re-apply cover art AFTER ipod_write_db: libgpod may regenerate the
+        //     itlp SQLite from the binary DB (resetting artwork_status/artwork_cache_id),
+        //     so artwork links must be restored before the files are copied out.
+        //     Locations.itdb is untouched here — no re-signing needed for artwork.
+        if (artworkService?.isSupported?.()) {
+            try {
+                await artworkService.applyPending();
+            } catch (e) {
+                log?.(`Cover art re-apply failed: ${e?.message || e}`, 'warning');
             }
         }
 

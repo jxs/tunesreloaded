@@ -37,7 +37,7 @@ For reduced memory usage, we stream music files directly to the iPod during sync
 ## Known issues / limitations
 
 - 6th/7th gen iPod nano support is in beta, file an issue or email info@tunesreloaded.com if you run into issues
-- No album artwork support yet
+- Album artwork: right-click a track → **Set Cover Art…** on modern (SQLite-layout) nanos (6G/7G); classic iPods are not supported yet. Remember to press **Save Database** afterwards.
 - Performance may be limited when uploading FLAC's due to high transcoding CPU usage. 
 
 If you find any other issues, please don't hesitate to open an issue request or send an email, with logs: info@tunesreloaded.com
