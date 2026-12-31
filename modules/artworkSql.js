@@ -30,7 +30,11 @@ async function getSql() {
         sqlPromise = (async () => {
             const { default: initSqlJs } = await import('sql.js');
             return initSqlJs({
-                locateFile: (file) => new URL(file, document.baseURI).href,
+                // The glue requests its own basename (sql-wasm-browser.wasm),
+                // but the wasm bytes are identical under both names (md5-checked
+                // against node_modules/sql.js/dist), so always serve the single
+                // file we ship in /public — otherwise it 404s on Pages.
+                locateFile: () => new URL('sql-wasm.wasm', document.baseURI).href,
             });
         })();
     }
