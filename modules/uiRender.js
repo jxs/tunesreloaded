@@ -1,4 +1,3 @@
-import { MINI_THUMB_PX } from './miniThumb.js';
 
 export function formatDuration(ms) {
     if (!ms) return '--:--';
@@ -66,11 +65,12 @@ export function renderTracks({ tracks, escapeHtml, selectedTrackIds, getMiniThum
         const genre = escapeHtml(track.genre || '');
         const duration = formatDuration(track.tracklen);
 
-        // Tiny inline cover indicator (~MINI_THUMB_PX px) — only for tracks
-        // that have cover art (a data URL, safe to embed unescaped).
+        // Inline cover indicator for tracks that have cover art (a data URL,
+        // safe to embed unescaped). Size is driven entirely by CSS
+        // (.mini-thumb) so it fills the row without changing row height.
         const thumbUrl = (!isQueued && typeof getMiniThumbUrl === 'function') ? getMiniThumbUrl(track) : null;
         const thumbHtml = thumbUrl
-            ? `<img class="mini-thumb" src="${thumbUrl}" alt="" width="${MINI_THUMB_PX}" height="${MINI_THUMB_PX}" draggable="false">`
+            ? `<img class="mini-thumb" src="${thumbUrl}" alt="" draggable="false">`
             : '';
 
         const actionHtml = isQueued

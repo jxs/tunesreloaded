@@ -23,12 +23,19 @@
 import { FORMATS, FORMAT_BY_ID } from './artworkDb.js';
 
 /** Inline thumbnail edge length in pixels — trivially adjustable. */
-export const MINI_THUMB_PX = 5;
+export const MINI_THUMB_PX = 5; // legacy test scale; the DISPLAY size is CSS-driven (see .mini-thumb)
 
 /** Thumbnail format used for the mini thumb: 50×50, slot 5000 (smallest frame). */
 export const MINI_THUMB_FORMAT = 1013;
 
 const MINI_FMT = FORMAT_BY_ID[MINI_THUMB_FORMAT] || FORMATS.find(f => f.id === MINI_THUMB_FORMAT);
+
+/**
+ * Bitmap edge length: the frame's NATIVE size (50×50) — rendered 1:1 with no
+ * resampling, then scaled by CSS to fill the track row (.mini-thumb in
+ * index.html, which pins the display size so row height never changes).
+ */
+export const MINI_THUMB_BITMAP_PX = MINI_FMT.width;
 
 // --- pure: key building -------------------------------------------------------
 
@@ -146,11 +153,12 @@ function makeCanvas(width, height) {
  * Decode one ithmb frame and scale it down to a `size`×`size` PNG data URL.
  * @returns {string|null} null when canvas APIs are unavailable
  */
-export function renderFramePng(frame, size = MINI_THUMB_PX, fmt = MINI_FMT) {
+export function renderFramePng(frame, size = null, fmt = MINI_FMT) {
+    const out = size ?? fmt.width; // default: native frame size (no resampling)
     const { width, height, slot } = fmt;
     const rgba = decodeRgb565Frame(frame, width, height, slot);
     const src = makeCanvas(width, height);
-    const dst = makeCanvas(size, size);
+    const dst = makeCanvas(out, out);
     if (!src || !dst) return null;
     const sctx = src.getContext('2d');
     const dctx = dst.getContext('2d');
@@ -159,7 +167,7 @@ export function renderFramePng(frame, size = MINI_THUMB_PX, fmt = MINI_FMT) {
     img.data.set(rgba);
     sctx.putImageData(img, 0, 0);
     dctx.imageSmoothingEnabled = false; // crisp pixel-art downscale
-    dctx.drawImage(src, 0, 0, width, height, 0, 0, size, size);
+    dctx.drawImage(src, 0, 0, width, height, 0, 0, out, out);
     return dst.toDataURL('image/png');
 }
 
@@ -167,7 +175,7 @@ export function renderFramePng(frame, size = MINI_THUMB_PX, fmt = MINI_FMT) {
  * Data-URL renderer with a per-image_id cache, so rows re-render cheaply.
  * @param {{size?: number}} [options]
  */
-export function createMiniThumbRenderer({ size = MINI_THUMB_PX } = {}) {
+export function createMiniThumbRenderer({ size = null } = {}) {
     const cache = new Map(); // image_id → data URL (or null if canvas unavailable)
 
     function urlFor(imageId, frame) {

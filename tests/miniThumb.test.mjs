@@ -24,7 +24,7 @@ import {
 import { setSqlModule, fetchCoverItems } from '../modules/artworkSql.js';
 import { createArtworkService } from '../modules/artworkService.js';
 import {
-    MINI_THUMB_PX, MINI_THUMB_FORMAT, coverKey, buildCoverKeyIndex,
+    MINI_THUMB_PX, MINI_THUMB_BITMAP_PX, MINI_THUMB_FORMAT, coverKey, buildCoverKeyIndex,
     decodeRgb565Frame, scaleRgbaNN, renderFramePng, createMiniThumbController,
 } from '../modules/miniThumb.js';
 import { sqlModule, makeLibraryFixture } from './helpers.mjs';
@@ -44,6 +44,13 @@ test('MINI_THUMB_PX is the named adjustable constant', () => {
     assert.equal(MINI_THUMB_FORMAT, 1013);
     assert.deepEqual([MINI_FMT.width, MINI_FMT.height, MINI_FMT.slot], [50, 50, 5000]);
     assert.equal(MINI_FMT.slot, MINI_FMT.width * MINI_FMT.height * 2); // no padding
+});
+
+test('MINI_THUMB_BITMAP_PX is the native frame size — display size lives in CSS', () => {
+    // The bitmap is rendered 1:1 (no resampling); .mini-thumb in index.html
+    // pins the on-screen size so the track row height never changes.
+    assert.equal(MINI_THUMB_BITMAP_PX, MINI_FMT.width);
+    assert.equal(MINI_THUMB_BITMAP_PX, 50);
 });
 
 test('decodeRgb565Frame expands known RGB565 values to exact RGBA', () => {
