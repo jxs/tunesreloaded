@@ -15,6 +15,7 @@ import { createSyncPipeline } from './modules/syncPipeline.js';
 import { createTranscodePool } from './modules/transcode.js';
 import { createTrackSelection } from './modules/trackSelection.js';
 import { createArtworkService } from './modules/artworkService.js';
+import { createMiniThumbController } from './modules/miniThumb.js';
 
 /**
  * TunesReloaded - module entrypoint
@@ -32,6 +33,19 @@ const paths = createPaths({ wasm, mountpoint: '/iPod' });
 const firewireSetup = createFirewireSetup({ log });
 const modals = createModalManager();
 const artworkService = createArtworkService({ log, wasm, fsSync, paths, mountpoint: '/iPod' });
+// Mini cover thumbnails in the track list (index built once per connect —
+// see modules/miniThumb.js).
+const miniThumbs = createMiniThumbController({ artworkService, log });
+
+/** Render the track table, injecting the mini-thumb lookup (cover previews). */
+function renderTrackList(tracks) {
+    renderTracks({
+        tracks,
+        escapeHtml,
+        selectedTrackIds: appState.selectedTrackIds,
+        getMiniThumbUrl: miniThumbs.urlForTrack,
+    });
+}
 
 const ipodMonitor = createIpodConnectionMonitor({
     appState,
@@ -77,7 +91,7 @@ async function loadTracks() {
     const tracks = wasm.wasmGetJson('ipod_get_all_tracks_json');
     if (tracks) {
         appState.tracks = tracks;
-        renderTracks({ tracks: getAllTracksWithQueued(), escapeHtml, selectedTrackIds: appState.selectedTrackIds });
+        renderTrackList(getAllTracksWithQueued());
         trackSelection?.applySelectionToDom?.();
 
         // Ensure the sidebar "All Tracks" count reflects the latest track list,
@@ -115,7 +129,7 @@ function renderSidebarPlaylists() {
 
 function rerenderAllTracksIfVisible() {
     if (appState.currentPlaylistIndex !== -1) return;
-    renderTracks({ tracks: getAllTracksWithQueued(), escapeHtml, selectedTrackIds: appState.selectedTrackIds });
+    renderTrackList(getAllTracksWithQueued());
     trackSelection?.applySelectionToDom?.();
     renderSidebarPlaylists();
 }
@@ -140,7 +154,7 @@ async function loadPlaylistTracks(index) {
 
     const tracks = wasm.wasmGetJson('ipod_get_playlist_tracks_json', index);
     if (tracks) {
-        renderTracks({ tracks, escapeHtml, selectedTrackIds: appState.selectedTrackIds });
+        renderTrackList(tracks);
         trackSelection.applySelectionToDom();
     }
 }
@@ -204,6 +218,7 @@ const syncPipeline = createSyncPipeline({
     formatDuration,
     firewireSetup,
     artworkService,
+    rebuildMiniThumbs: () => miniThumbs.rebuild(),
 });
 
 // === Connect / FS ===
@@ -244,7 +259,13 @@ async function continueIpodConnection() {
     await fsSync.setupWasmFilesystem(appState.ipodHandle, {
         needsSysInfoExtended: firewireSetup.needsSysInfoExtended?.(),
     });
+    // Drop any index from a previous device before the new rows render.
+    miniThumbs.clear();
     await parseDatabase();
+    // Artwork/ + Library.itdb are in the VFS now: build the mini-thumb cover
+    // index once per connect and re-render so covered rows show thumbnails.
+    const thumbIndex = await miniThumbs.rebuild();
+    if (thumbIndex) await refreshCurrentView();
 }
 
 // === FirewireGuid Setup (for iPod Classic 6G+) ===
@@ -427,7 +448,7 @@ function selectPlaylist(index) {
     appState.currentPlaylistIndex = index;
     renderSidebarPlaylists();
     if (index === -1) {
-        renderTracks({ tracks: getAllTracksWithQueued(), escapeHtml, selectedTrackIds: appState.selectedTrackIds });
+        renderTrackList(getAllTracksWithQueued());
         trackSelection.applySelectionToDom();
     } else {
         loadPlaylistTracks(index);
@@ -439,7 +460,7 @@ function filterTracks() {
     const idx = appState.currentPlaylistIndex;
     if (!query) {
         if (idx === -1) {
-            renderTracks({ tracks: getAllTracksWithQueued(), escapeHtml, selectedTrackIds: appState.selectedTrackIds });
+            renderTrackList(getAllTracksWithQueued());
             trackSelection.applySelectionToDom();
         }
         else loadPlaylistTracks(idx);
@@ -452,7 +473,7 @@ function filterTracks() {
         (track.artist && track.artist.toLowerCase().includes(query)) ||
         (track.album && track.album.toLowerCase().includes(query))
     );
-    renderTracks({ tracks: filtered, escapeHtml, selectedTrackIds: appState.selectedTrackIds });
+    renderTrackList(filtered);
     trackSelection.applySelectionToDom();
 }
 

@@ -154,6 +154,47 @@ export async function findItemPidByLocation(locationsBytes, location) {
 }
 
 /**
+ * Read-only: fetch `(pid, title, total_time_ms)` for a set of item pids —
+ * used to map ArtworkDB song_ids to row identities (mini-thumb previews).
+ * Never writes; the input bytes are only opened as a read-only SQLite db.
+ *
+ * @param {Uint8Array} libraryBytes Library.itdb bytes
+ * @param {string[]} pids decimal-string pids (signed form as stored in `item`)
+ * @returns {Promise<Array<{pid: string, title: string|null, totalTimeMs: number}>>}
+ *   only pids that exist in `item`; [] on any error
+ */
+export async function fetchCoverItems(libraryBytes, pids) {
+    const list = (pids || []).map(p => String(p)).filter(p => PID_RE.test(p));
+    if (!list.length) return [];
+    const SQL = await getSql();
+    const db = new SQL.Database(new Uint8Array(libraryBytes));
+    try {
+        const out = [];
+        const CHUNK = 400; // stay well under SQLite's bound-parameter limits
+        for (let i = 0; i < list.length; i += CHUNK) {
+            const chunk = list.slice(i, i + CHUNK);
+            // pids are validated decimal literals (PID_RE) — safe to inline,
+            // matching the literal-comparison style used above.
+            const rows = db.exec(
+                `SELECT CAST(pid AS TEXT), title, total_time_ms FROM item WHERE pid IN (${chunk.join(',')})`
+            );
+            for (const row of rows?.[0]?.values ?? []) {
+                out.push({
+                    pid: String(row[0]),
+                    title: row[1] === null || row[1] === undefined ? null : String(row[1]),
+                    totalTimeMs: Number(row[2] ?? 0),
+                });
+            }
+        }
+        return out;
+    } catch {
+        return [];
+    } finally {
+        try { db.close(); } catch (_) { /* ignore */ }
+    }
+}
+
+/**
  * Last-resort pid resolution: unique (title, duration) match in `item`.
  * Fragile when the library has duplicates — only used when dbid/location
  * resolution failed, and only returns a pid when exactly one row matches.

@@ -424,6 +424,17 @@
             color: var(--text-light);
         }
 
+        /* Mini cover thumbnail — inline indicator in the title cell.
+           Size comes from the img's width/height attrs (MINI_THUMB_PX). */
+        .track-table td.title .mini-thumb {
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+            vertical-align: middle;
+            margin-right: 6px;
+            border-radius: 1px;
+            opacity: 0.9;
+        }
+
         .track-table td.duration {
             color: var(--itunes-gray);
         }
