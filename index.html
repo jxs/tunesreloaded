@@ -426,13 +426,22 @@
 
         /* Mini cover thumbnail — inline indicator in the title cell.
            Size comes from the img's width/height attrs (MINI_THUMB_PX). */
+        /* Mini cover thumbnail — fills the track row (row height is set by the
+           Delete button ≈ 28-30px + 2×10px cell padding ≈ 48-50px total):
+             46px img + (-9px) top/bottom margins escape the cell's 10px
+             padding, leaving a ~1px gap top and bottom. The negative margins
+             keep the line-box contribution at 28px, so ROW HEIGHT NEVER
+             CHANGES. The bitmap is the native 50×50 frame — CSS does the
+             (near 1:1) scaling. Adjust the size here only. */
         .track-table td.title .mini-thumb {
+            width: 46px;
+            height: 46px;
             image-rendering: pixelated;
             image-rendering: crisp-edges;
             vertical-align: middle;
-            margin-right: 6px;
-            border-radius: 1px;
-            opacity: 0.9;
+            margin: -9px 8px -9px 0;
+            border-radius: 3px;
+            opacity: 0.95;
         }
 
         .track-table td.duration {
