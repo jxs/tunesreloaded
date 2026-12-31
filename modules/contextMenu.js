@@ -1,3 +1,5 @@
+import { fetchImageFile } from './artworkUrl.js';
+
 export function createContextMenu({
     log,
     getAllPlaylists,
@@ -127,6 +129,17 @@ export function createContextMenu({
         const coverTrackInfo = document.getElementById('coverArtTrackInfo');
         const coverApplyBtn = document.getElementById('coverArtApplyBtn');
         const coverCancelBtn = document.getElementById('coverArtCancelBtn');
+        const coverUrlInput = document.getElementById('coverUrlInput');
+        const coverUrlLoadBtn = document.getElementById('coverUrlLoadBtn');
+        const coverPickFileBtn = document.getElementById('coverPickFileBtn');
+        const coverArtStatus = document.getElementById('coverArtStatus');
+
+        function setCoverStatus(message, isError = false) {
+            if (!coverArtStatus) return;
+            coverArtStatus.textContent = message || '';
+            coverArtStatus.style.display = message ? 'block' : 'none';
+            coverArtStatus.style.color = isError ? '#e57373' : '';
+        }
 
         function closeCoverModal() {
             if (cover.previewUrl) {
@@ -138,34 +151,103 @@ export function createContextMenu({
             if (coverApplyBtn) coverApplyBtn.disabled = false;
             coverModal?.classList.remove('show');
             if (coverFileInput) coverFileInput.value = '';
+            if (coverUrlInput) coverUrlInput.value = '';
+            setCoverStatus('');
             if (coverPreview) coverPreview.innerHTML = '<span class="artwork-placeholder">No image<br>selected</span>';
         }
 
+        function openCoverModal() {
+            if (state.type !== 'track' || !state.trackIds?.length) return;
+            cover.trackIds = [...state.trackIds];
+            hideContextMenu();
+            cover.file = null;
+            if (cover.previewUrl) {
+                URL.revokeObjectURL(cover.previewUrl);
+                cover.previewUrl = null;
+            }
+            if (coverPreview) coverPreview.innerHTML = '<span class="artwork-placeholder">No image<br>selected</span>';
+            const n = cover.trackIds.length;
+            if (coverTrackInfo) {
+                coverTrackInfo.textContent = `Select an image… (${n} track${n !== 1 ? 's' : ''} selected)`;
+            }
+            if (coverUrlInput) coverUrlInput.value = '';
+            setCoverStatus('');
+            coverModal?.classList.add('show');
+        }
+
+        // Shared entry point for all three image sources: file picker, URL, paste.
+        function loadImageSource(file) {
+            if (!file || cover.trackIds.length === 0) return;
+            cover.file = file;
+            if (cover.previewUrl) URL.revokeObjectURL(cover.previewUrl);
+            cover.previewUrl = URL.createObjectURL(file);
+            const n = cover.trackIds.length;
+            if (coverTrackInfo) {
+                coverTrackInfo.textContent = `${file.name} → ${n} track${n !== 1 ? 's' : ''}`;
+            }
+            if (coverPreview) coverPreview.innerHTML = '';
+            const img = document.createElement('img');
+            img.src = cover.previewUrl;
+            img.alt = 'Cover preview';
+            coverPreview?.appendChild(img);
+            setCoverStatus('');
+        }
+
+        async function loadCoverFromUrl() {
+            const url = (coverUrlInput?.value || '').trim();
+            if (!url || cover.busy) return;
+            setCoverStatus('Loading image…');
+            try {
+                const file = await fetchImageFile(url);
+                loadImageSource(file);
+            } catch (e) {
+                setCoverStatus(e?.message || String(e), true);
+                log?.(`Cover URL load failed: ${e?.message || e}`, 'error');
+            }
+        }
+
         if (setCoverBtn && coverFileInput && coverModal) {
-            setCoverBtn.addEventListener('click', () => {
-                if (state.type !== 'track' || !state.trackIds?.length) return;
-                cover.trackIds = [...state.trackIds];
-                hideContextMenu();
+            setCoverBtn.addEventListener('click', openCoverModal);
+
+            coverFileInput.addEventListener('change', () => {
+                loadImageSource(coverFileInput.files?.[0]);
+            });
+
+            // Source row inside the modal: file button + URL box.
+            coverPickFileBtn?.addEventListener('click', () => {
+                if (cover.busy) return;
                 coverFileInput.value = '';
                 coverFileInput.click();
             });
-
-            coverFileInput.addEventListener('change', () => {
-                const file = coverFileInput.files?.[0];
-                if (!file || cover.trackIds.length === 0) return;
-                cover.file = file;
-                if (cover.previewUrl) URL.revokeObjectURL(cover.previewUrl);
-                cover.previewUrl = URL.createObjectURL(file);
-                const n = cover.trackIds.length;
-                if (coverTrackInfo) {
-                    coverTrackInfo.textContent = `${file.name} → ${n} track${n !== 1 ? 's' : ''}`;
+            coverUrlLoadBtn?.addEventListener('click', loadCoverFromUrl);
+            coverUrlInput?.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    loadCoverFromUrl();
                 }
-                if (coverPreview) coverPreview.innerHTML = '';
-                const img = document.createElement('img');
-                img.src = cover.previewUrl;
-                img.alt = 'Cover preview';
-                coverPreview?.appendChild(img);
-                coverModal.classList.add('show');
+            });
+
+            // Clipboard paste while the modal is open: an image directly, or a
+            // text URL (useful when the image host blocks CORS fetches).
+            document.addEventListener('paste', (e) => {
+                if (!coverModal.classList.contains('show') || cover.busy) return;
+                const items = e.clipboardData?.items || [];
+                for (const item of items) {
+                    if (item.type?.startsWith('image/')) {
+                        const file = item.getAsFile();
+                        if (file) {
+                            e.preventDefault();
+                            loadImageSource(file);
+                            return;
+                        }
+                    }
+                }
+                const text = (e.clipboardData?.getData('text/plain') || '').trim();
+                if (text && /^https?:\/\//i.test(text)) {
+                    e.preventDefault();
+                    if (coverUrlInput) coverUrlInput.value = text;
+                    loadCoverFromUrl();
+                }
             });
 
             // Click the preview to pick a different image.

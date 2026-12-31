@@ -1048,10 +1048,19 @@
                     (240, 58, 57 and 50&nbsp;px, RGB565) and appended to
                     <code>iPod_Control/Artwork</code>, then linked from the
                     SQLite library.<br><br>
+                    Load from a URL below, or just <b>paste an image (Ctrl+V)</b>
+                    — you can also paste an image URL here.<br><br>
                     Press <b>Save Database</b> afterwards to write everything
                     to the iPod.
                 </div>
             </div>
+            <div style="display: flex; gap: 8px; margin-top: 14px; align-items: center;">
+                <button type="button" class="btn btn-secondary" id="coverPickFileBtn">Choose file…</button>
+                <input type="url" id="coverUrlInput" placeholder="https://…/cover.jpg"
+                       style="flex: 1; min-width: 0; padding: 7px 9px; border: 1px solid #555; border-radius: 4px; background: rgba(0,0,0,.25); color: inherit; font-size: 13px;">
+                <button type="button" class="btn btn-secondary" id="coverUrlLoadBtn">Load</button>
+            </div>
+            <div id="coverArtStatus" style="display: none; margin-top: 8px; font-size: 13px; line-height: 1.45;"></div>
             <div class="modal-actions">
                 <button class="btn btn-secondary" id="coverArtCancelBtn">Cancel</button>
                 <button class="btn btn-primary" id="coverArtApplyBtn">Apply</button>
