@@ -11,12 +11,15 @@ import { fetchFile, toBlobURL } from '@ffmpeg/util';
 async function loadFfmpegInstance(ffmpeg) {
     // Vite note from ffmpeg.wasm docs: use the ESM build of @ffmpeg/core.
     // We serve those files from /public/ffmpeg (same origin).
+    // Resolve relative to the page, not the site root, so the build also
+    // works hosted under a subpath (GitHub Pages project sites).
+    const asset = (p) => new URL(p, document.baseURI).href;
     await ffmpeg.load({
         // toBlobURL is used to bypass worker import restrictions.
-        coreURL: await toBlobURL('/ffmpeg/ffmpeg-core.js', 'text/javascript'),
-        wasmURL: await toBlobURL('/ffmpeg/ffmpeg-core.wasm', 'application/wasm'),
+        coreURL: await toBlobURL(asset('ffmpeg/ffmpeg-core.js'), 'text/javascript'),
+        wasmURL: await toBlobURL(asset('ffmpeg/ffmpeg-core.wasm'), 'application/wasm'),
         // Multithread core requires a dedicated worker script.
-        workerURL: await toBlobURL('/ffmpeg/ffmpeg-core.worker.js', 'text/javascript'),
+        workerURL: await toBlobURL(asset('ffmpeg/ffmpeg-core.worker.js'), 'text/javascript'),
     });
     return ffmpeg;
 }

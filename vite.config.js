@@ -4,6 +4,9 @@ import { resolve } from 'node:path';
 // Minimal config: keep this repo layout, bundle main.js graph,
 // and serve static assets (like ipod_manager.js/.wasm) from /public.
 export default defineConfig({
+  // Relative base so the built site works when hosted under a subpath
+  // (GitHub Pages project sites live at /<repo>/, not at the domain root).
+  base: './',
   build: {
     rollupOptions: {
       input: {
