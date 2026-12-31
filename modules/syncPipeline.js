@@ -1,3 +1,5 @@
+import { locationFromRelFsPath } from './artworkService.js';
+
 export function createSyncPipeline({
     appState,
     wasm,
@@ -57,7 +59,7 @@ export function createSyncPipeline({
         });
     }
 
-    async function uploadSingleTrack(file, precomputedMeta = null, { destName } = {}) {
+    async function uploadSingleTrack(file, precomputedMeta = null, { destName, coverSource } = {}) {
         if (!file) return false;
         const meta = precomputedMeta || (await getOrComputeQueuedMeta(null, file));
         const audioProps = {
@@ -135,6 +137,23 @@ export function createSyncPipeline({
             wasm.wasmCall('ipod_playlist_add_track', idx, trackIndex);
         }
 
+        // Extract cover art embedded in the file (ID3v2 APIC / FLAC PICTURE /
+        // MP4 covr / …) and queue it for save-time linking. The track's
+        // Locations/Library rows only exist after `ipod_write_db`, so the op
+        // is drained by artworkService.applyPending() later in this Save.
+        // Best-effort: never throws, never fails the upload.
+        const location = locationFromRelFsPath(relFsPath);
+        if (location && artworkService?.queueEmbeddedCover) {
+            try {
+                await artworkService.queueEmbeddedCover(coverSource || file, {
+                    location,
+                    title: meta.title || file.name,
+                });
+            } catch (e) {
+                log?.(`Embedded artwork extraction failed for "${file?.name || effectiveName}": ${e?.message || e}`, 'warning');
+            }
+        }
+
         log?.(`Added: ${meta.title || file.name} (${formatDuration(audioProps.duration)})`, 'success');
         return true;
     }
@@ -209,7 +228,12 @@ export function createSyncPipeline({
 
                         await enqueueUpload(async () => {
                             updateUploadProgress(completed + 1, total, m4aFile.name);
-                            const ok = await uploadSingleTrack(m4aFile, combinedMeta, { destName: m4aFile.name });
+                            // coverSource: the ORIGINAL flac — the transcode
+                            // may drop its embedded artwork, the source has it.
+                            const ok = await uploadSingleTrack(m4aFile, combinedMeta, {
+                                destName: m4aFile.name,
+                                coverSource: file,
+                            });
                             if (ok) item.status = 'staged';
                             completed += 1;
                             updateUploadProgress(completed, total, m4aFile.name);

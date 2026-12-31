@@ -53,12 +53,20 @@ export async function makeLibraryFixture(extraItems = []) {
     return bytes;
 }
 
-/** Build a Locations.itdb fixture: location table (item_pid, location). */
-export async function makeLocationsFixture() {
+/**
+ * Build a Locations.itdb fixture: location table (item_pid, location).
+ * @param {Array<[string|number, string]>} extraRows additional [item_pid, location]
+ *   rows (e.g. a freshly uploaded track's `Fxx/file` entry) — defaults keep
+ *   the original single-row fixture byte-compatible for existing tests.
+ */
+export async function makeLocationsFixture(extraRows = []) {
     const SQL = await sqlModule();
     const db = new SQL.Database();
     db.run('CREATE TABLE location (item_pid INTEGER, location TEXT);');
     db.run(`INSERT INTO location VALUES ('9007199254740993', 'F00/a.mp3');`);
+    for (const [pid, location] of extraRows) {
+        db.run(`INSERT INTO location VALUES ('${pid}', '${String(location).replace(/'/g, "''")}');`);
+    }
     const bytes = new Uint8Array(db.export());
     db.close();
     return bytes;
