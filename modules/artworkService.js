@@ -31,6 +31,10 @@ export function createArtworkService({ log, wasm, fsSync, paths, mountpoint = '/
     /** Covers applied this session: { songId: bigint, frames, title } — re-applied
      *  after each ipod_write_db in case libgpod rewrote ArtworkDB. */
     const appliedOps = [];
+    // Covers queued at Apply time whose item.pid couldn't be resolved yet
+    // (typical right after uploading a track: the DBs aren't regenerated
+    // until Save). Drained by applyPending() once the databases are committed.
+    let pendingOps = [];
 
     function getFS() {
         return wasm.getModule()?.FS || null;
@@ -171,7 +175,10 @@ export function createArtworkService({ log, wasm, fsSync, paths, mountpoint = '/
     async function resolvePid(trackIndex, library) {
         const track = fetchRawTrack(trackIndex);
         if (!track) return null;
+        return resolveDescriptorPid(track, library);
+    }
 
+    async function resolveDescriptorPid(track, library) {
         if (track.dbid && library) {
             const unsigned = toUnsigned64(track.dbid);
             const signed = toSigned64(unsigned);
@@ -259,13 +266,28 @@ export function createArtworkService({ log, wasm, fsSync, paths, mountpoint = '/
 
         const frames = await (encodeFrames || encodeCoverFrames)(imageFile);
         const links = [];
+        let deferred = 0;
 
         for (const trackIndex of trackIndexes) {
             let resolved = null;
+            const desc = fetchRawTrack(trackIndex);
+            if (!desc) {
+                errors.push(`track #${trackIndex}: not in the parsed database yet — press "Save Database" first, then set the cover`);
+                continue;
+            }
+            // Always queue a save-time retry: if the track was just uploaded
+            // (still pending), item.pid doesn't exist in Library.itdb yet, so
+            // resolution fails now but succeeds after Save regenerates the DBs.
+            const qkey = desc.dbid ? `d:${desc.dbid}` : `t:${desc.title}|${desc.tracklen}`;
+            const qop = { key: qkey, desc, frames, title: desc.title };
+            const qi = pendingOps.findIndex((o) => o.key === qkey);
+            if (qi >= 0) pendingOps[qi] = qop;
+            else pendingOps.push(qop);
+
             try {
-                resolved = await resolvePid(trackIndex, library);
+                resolved = await resolveDescriptorPid(desc, library);
                 if (!resolved) {
-                    errors.push(`track #${trackIndex}: could not resolve item.pid (dbid/location/title match failed)`);
+                    deferred += 1;
                     continue;
                 }
 
@@ -311,11 +333,14 @@ export function createArtworkService({ log, wasm, fsSync, paths, mountpoint = '/
         }
         for (const s of skipped) log?.(`Cover art skipped: ${s}`, 'warning');
         for (const e of errors) log?.(`Cover art error: ${e}`, 'error');
+        if (deferred > 0) {
+            log?.(`${deferred} cover(s) queued — they will be linked when you press "Save Database".`, 'info');
+        }
         if (applied.length > 0) {
             log?.('Press "Save Database" to write the cover art to the iPod.', 'info');
         }
 
-        return { applied, skipped, errors };
+        return { applied, skipped, errors, queued: deferred };
     }
 
     /**
@@ -332,8 +357,53 @@ export function createArtworkService({ log, wasm, fsSync, paths, mountpoint = '/
     async function applyPending() {
         if (!isSupported()) return null;
 
-        // 1) Re-ensure covers applied in this session (idempotent).
         let reattached = 0;
+
+        // 0) Drain covers queued at Apply time. Uploads are committed by now,
+        //    so pid resolution runs against the final binary + SQLite state.
+        if (pendingOps.length > 0) {
+            const library0 = readLibraryItdb();
+            const stillPending = [];
+            const prevDb = readArtworkDb();
+            const prevIthmb = readIthmbFiles();
+            let currentDb = prevDb;
+            let currentIthmb = prevIthmb;
+            let changed = false;
+            for (const op of pendingOps) {
+                let resolved = null;
+                try {
+                    resolved = library0 ? await resolveDescriptorPid(op.desc, library0) : null;
+                } catch (_) { /* retried on the next Save */ }
+                if (!resolved) {
+                    stillPending.push(op);
+                    log?.(`Cover for "${op.title || 'track'}" not linkable yet — will retry on the next Save.`, 'warning');
+                    continue;
+                }
+                const result = attachCover({
+                    artworkDb: currentDb,
+                    ithmb: currentIthmb,
+                    songId: resolved.pid,
+                    frames: op.frames,
+                });
+                if (result.added) {
+                    currentDb = result.artworkDb;
+                    currentIthmb = result.ithmb;
+                    changed = true;
+                    reattached += 1;
+                }
+                const songId = toUnsigned64(resolved.pid);
+                if (!appliedOps.some((o) => o.songId === songId)) {
+                    appliedOps.push({ songId, frames: op.frames, title: resolved.title });
+                }
+                log?.(`Linked queued cover for "${resolved.title}" (image_id ${result.imageId}, pid via ${resolved.method})`, 'success');
+            }
+            if (changed) {
+                writeArtworkFiles(currentDb, currentIthmb, { artworkDb: prevDb, ithmb: prevIthmb });
+            }
+            pendingOps = stillPending;
+        }
+
+        // 1) Re-ensure covers applied in this session (idempotent).
         if (appliedOps.length > 0) {
             const prevDb = readArtworkDb();
             const prevIthmb = readIthmbFiles();

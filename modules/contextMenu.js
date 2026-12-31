@@ -263,12 +263,26 @@ export function createContextMenu({
                 cover.busy = true;
                 if (coverApplyBtn) coverApplyBtn.disabled = true;
                 try {
-                    await actions?.setCoverArt?.(cover.trackIds, cover.file);
+                    const res = await actions?.setCoverArt?.(cover.trackIds, cover.file);
+                    const progress = (res?.applied?.length || 0) +
+                        (res?.skipped?.length || 0) + (res?.queued || 0);
+                    if (!res || progress === 0) {
+                        // Nothing happened — surface it HERE instead of
+                        // silently closing (the old behaviour hid failures).
+                        const msg = res?.errors?.length
+                            ? res.errors.join(' ')
+                            : 'Nothing was applied — no matching tracks found.';
+                        setCoverStatus(msg, true);
+                        log?.(`Set cover art: ${msg}`, 'error');
+                        return;
+                    }
+                    closeCoverModal();
                 } catch (e) {
+                    setCoverStatus(e?.message || String(e), true);
                     log?.(`Set cover art failed: ${e?.message || e}`, 'error');
                 } finally {
                     cover.busy = false;
-                    closeCoverModal();
+                    if (coverApplyBtn) coverApplyBtn.disabled = false;
                 }
             });
 
