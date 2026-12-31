@@ -1,3 +1,5 @@
+import { MINI_THUMB_PX } from './miniThumb.js';
+
 export function formatDuration(ms) {
     if (!ms) return '--:--';
     const seconds = Math.floor(ms / 1000);
@@ -32,7 +34,7 @@ export function enableUIIfReady({ wasmReady, isConnected }) {
     });
 }
 
-export function renderTracks({ tracks, escapeHtml, selectedTrackIds } = {}) {
+export function renderTracks({ tracks, escapeHtml, selectedTrackIds, getMiniThumbUrl } = {}) {
     const tbody = document.getElementById('trackTableBody');
     const table = document.getElementById('trackTable');
     const emptyState = document.getElementById('emptyState');
@@ -64,6 +66,13 @@ export function renderTracks({ tracks, escapeHtml, selectedTrackIds } = {}) {
         const genre = escapeHtml(track.genre || '');
         const duration = formatDuration(track.tracklen);
 
+        // Tiny inline cover indicator (~MINI_THUMB_PX px) — only for tracks
+        // that have cover art (a data URL, safe to embed unescaped).
+        const thumbUrl = (!isQueued && typeof getMiniThumbUrl === 'function') ? getMiniThumbUrl(track) : null;
+        const thumbHtml = thumbUrl
+            ? `<img class="mini-thumb" src="${thumbUrl}" alt="" width="${MINI_THUMB_PX}" height="${MINI_THUMB_PX}" draggable="false">`
+            : '';
+
         const actionHtml = isQueued
             ? `<button class="btn btn-secondary" onclick="removeQueuedTrack(${track._queueIndex})" style="padding: 6px 10px; font-size: 12px;">
                     Remove
@@ -79,7 +88,7 @@ export function renderTracks({ tracks, escapeHtml, selectedTrackIds } = {}) {
         return `
             <tr class="${isSelected ? 'selected' : ''}" data-id="${escapeHtml(String(track.id))}" ${attrs}>
                 <td>${index + 1}</td>
-                <td class="title">${title}</td>
+                <td class="title">${thumbHtml}${title}</td>
                 <td>${artist}</td>
                 <td>${album}</td>
                 <td>${genre}</td>

@@ -19,13 +19,14 @@
  */
 
 import {
-    ArtworkDB, FORMATS, attachCover, rgbaToRgb565,
-    toUnsigned64, toSigned64, readI32, readU64,
+    ArtworkDB, FORMATS, FORMAT_BY_ID, attachCover, rgbaToRgb565,
+    toUnsigned64, toSigned64, readI32, readU64, offsetFieldPositions,
 } from './artworkDb.js';
 import {
     updateArtworkLinks, findItemPidByCandidates, findItemPidByLocation,
-    findItemPidByTitleDuration,
+    findItemPidByTitleDuration, fetchCoverItems,
 } from './artworkSql.js';
+import { buildCoverKeyIndex, MINI_THUMB_FORMAT } from './miniThumb.js';
 
 export function createArtworkService({ log, wasm, fsSync, paths, mountpoint = '/iPod', encodeFrames = null }) {
     /** Covers applied this session: { songId: bigint, frames, title } — re-applied
@@ -458,12 +459,77 @@ export function createArtworkService({ log, wasm, fsSync, paths, mountpoint = '/
         return { reattached, relinked: res.linked || 0 };
     }
 
+    // --- mini-thumb index (read-only) -------------------------------------------
+
+    /**
+     * Build the track-row cover index for the mini-thumb previews:
+     * `title + '\u0000' + total_time_ms` → `{ imageId, frame }` where `frame`
+     * is one format-1013 (50×50 RGB565, slot 5000) slice of F1013_1.ithmb.
+     *
+     * Purely read-only: ArtworkDB + F1013_1.ithmb + Library.itdb are only
+     * read; nothing is written and the artwork write path is untouched.
+     *
+     * @returns {Promise<Map<string, {imageId: number, frame: Uint8Array}>|null>}
+     *   null when artwork isn't supported, there are no covers, ArtworkDB is
+     *   missing, or it fails to parse (one warning line then).
+     */
+    async function buildMiniThumbIndex() {
+        if (!isSupported()) return null;
+
+        const dbBytes = readArtworkDb();
+        if (!dbBytes) return null; // no covers yet — feature silently absent
+
+        let db;
+        try {
+            db = ArtworkDB.parse(dbBytes);
+        } catch (e) {
+            log?.(`Mini thumb previews disabled: ArtworkDB parse failed: ${e?.message || e}`, 'warning');
+            return null;
+        }
+        if (db.mhiiBlocks.length === 0) return null;
+
+        const fmt = FORMAT_BY_ID[MINI_THUMB_FORMAT];
+        const ithmb = readFile(`${artVfsDir()}/F${MINI_THUMB_FORMAT}_1.ithmb`);
+        if (!fmt || !ithmb || ithmb.length < fmt.slot) return null;
+
+        // song_id (uint64 → signed decimal = item.pid) → { imageId, frame offset }
+        const offsetField = offsetFieldPositions()[MINI_THUMB_FORMAT];
+        const byPid = new Map();
+        for (const block of db.mhiiBlocks) {
+            const pid = String(toSigned64(readU64(block, 20)));
+            if (byPid.has(pid)) continue;
+            const offset = readI32(block, offsetField);
+            if (!(offset >= 0) || offset + fmt.slot > ithmb.length) continue; // stale/corrupt — skip
+            byPid.set(pid, { imageId: readI32(block, 16), offset });
+        }
+        if (byPid.size === 0) return null;
+
+        // pids → row identity (title + duration) via Library.itdb (read-only)
+        const library = readLibraryItdb();
+        if (!library) return null;
+        const rows = await fetchCoverItems(library.bytes, [...byPid.keys()]);
+
+        const entries = [];
+        for (const row of rows) {
+            const src = byPid.get(row.pid);
+            if (!src || !row.title) continue;
+            entries.push({
+                title: row.title,
+                totalTimeMs: row.totalTimeMs,
+                imageId: src.imageId,
+                frame: ithmb.subarray(src.offset, src.offset + fmt.slot),
+            });
+        }
+        return buildCoverKeyIndex(entries);
+    }
+
     return {
         isSupported,
         setCoverArt,
         applyPending,
         encodeCoverFrames,
         resolvePid,
+        buildMiniThumbIndex,
         // exposed for tests / debugging
         _readArtworkDb: readArtworkDb,
         _readLibraryItdb: readLibraryItdb,

@@ -15,6 +15,7 @@ export function createSyncPipeline({
     formatDuration,
     firewireSetup,
     artworkService,
+    rebuildMiniThumbs,
 } = {}) {
     function setUploadModalState({ title, status, detail, percent, showOk, okLabel } = {}) {
         const titleEl = document.getElementById('uploadTitle');
@@ -281,6 +282,17 @@ export function createSyncPipeline({
                 await artworkService.applyPending();
             } catch (e) {
                 log?.(`Cover art re-apply failed: ${e?.message || e}`, 'warning');
+            }
+        }
+
+        // 2d) Refresh the mini-thumb cover index (read-only) so covers set in
+        //     this session show up in the track list; refreshCurrentView() at
+        //     the end of the save re-renders the rows with the new index.
+        if (rebuildMiniThumbs) {
+            try {
+                await rebuildMiniThumbs();
+            } catch (e) {
+                log?.(`Mini thumb refresh failed: ${e?.message || e}`, 'warning');
             }
         }
 

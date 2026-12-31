@@ -220,15 +220,10 @@ export function createContextMenu({
                 coverFileInput.click();
             });
             coverUrlLoadBtn?.addEventListener('click', loadCoverFromUrl);
-            coverUrlInput?.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter') {
-                    e.preventDefault();
-                    loadCoverFromUrl();
-                }
-            });
 
-            // Clipboard paste while the modal is open: an image directly, or a
-            // text URL (useful when the image host blocks CORS fetches).
+            // Clipboard paste while the modal is open: an image loads
+            // directly; a URL only FILLS the box — loading happens
+            // exclusively via the Load button.
             document.addEventListener('paste', (e) => {
                 if (!coverModal.classList.contains('show') || cover.busy) return;
                 const items = e.clipboardData?.items || [];
@@ -246,7 +241,7 @@ export function createContextMenu({
                 if (text && /^https?:\/\//i.test(text)) {
                     e.preventDefault();
                     if (coverUrlInput) coverUrlInput.value = text;
-                    loadCoverFromUrl();
+                    setCoverStatus('URL pasted — press Load to fetch it.');
                 }
             });
 

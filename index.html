@@ -424,6 +424,17 @@
             color: var(--text-light);
         }
 
+        /* Mini cover thumbnail — inline indicator in the title cell.
+           Size comes from the img's width/height attrs (MINI_THUMB_PX). */
+        .track-table td.title .mini-thumb {
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+            vertical-align: middle;
+            margin-right: 6px;
+            border-radius: 1px;
+            opacity: 0.9;
+        }
+
         .track-table td.duration {
             color: var(--itunes-gray);
         }
@@ -1048,8 +1059,9 @@
                     (240, 58, 57 and 50&nbsp;px, RGB565) and appended to
                     <code>iPod_Control/Artwork</code>, then linked from the
                     SQLite library.<br><br>
-                    Load from a URL below, or just <b>paste an image (Ctrl+V)</b>
-                    — you can also paste an image URL here.<br><br>
+                    Load from a URL below (press <b>Load</b>), or just
+                    <b>paste an image (Ctrl+V)</b> — you can also paste an image
+                    URL into the box first.<br><br>
                     Press <b>Save Database</b> afterwards to write everything
                     to the iPod.
                 </div>
