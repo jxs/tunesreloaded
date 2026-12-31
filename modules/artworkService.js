@@ -14,6 +14,10 @@
  *      `item` — ArtworkDB is treated as the source of truth for which pids have
  *      covers (also healing covers set in earlier sessions).
  *   3. fsSync then writes the Artwork/ dir and the itlp files back to the device.
+ *   4. Uploads with embedded artwork (ID3 APIC / FLAC PICTURE / MP4 covr / …):
+ *      `queueEmbeddedCover()` extracts + encodes the picture and queues a
+ *      location-keyed op (`l:<Fxx/file>`), drained in step 2 once the freshly
+ *      uploaded track exists in Locations.itdb.
  *
  * `Locations.itdb` is only read (pid fallback), never written → no cbk re-sign.
  */
@@ -27,6 +31,20 @@ import {
     findItemPidByTitleDuration, fetchCoverItems,
 } from './artworkSql.js';
 import { buildCoverKeyIndex, MINI_THUMB_FORMAT } from './miniThumb.js';
+import { extractEmbeddedPicture } from './embeddedArt.js';
+
+/**
+ * Convert a device-relative FS path into the Locations.itdb `location` form:
+ * `iPod_Control/Music/F46/x.mp3` → `F46/x.mp3` (null when the path isn't
+ * under iPod_Control/Music). Shared by the pid fallback and the embedded
+ * cover queue so both build the key identically.
+ */
+export function locationFromRelFsPath(relFsPath) {
+    const rel = String(relFsPath || '');
+    const prefix = 'iPod_Control/Music/';
+    const idx = rel.toLowerCase().indexOf(prefix.toLowerCase());
+    return idx >= 0 ? rel.slice(idx + prefix.length) : null;
+}
 
 export function createArtworkService({ log, wasm, fsSync, paths, mountpoint = '/iPod', encodeFrames = null }) {
     /** Covers applied this session: { songId: bigint, frames, title } — re-applied
@@ -190,10 +208,7 @@ export function createArtworkService({ log, wasm, fsSync, paths, mountpoint = '/
         if (track.ipod_path) {
             try {
                 const rel = paths.toRelFsPathFromIpodDbPath(track.ipod_path) || '';
-                const prefix = 'iPod_Control/Music/';
-                const lower = rel.toLowerCase();
-                const idx = lower.indexOf(prefix.toLowerCase());
-                const location = idx >= 0 ? rel.slice(idx + prefix.length) : null;
+                const location = locationFromRelFsPath(rel);
                 if (location) {
                     const locations = readLocationsItdb();
                     if (locations) {
@@ -345,6 +360,61 @@ export function createArtworkService({ log, wasm, fsSync, paths, mountpoint = '/
     }
 
     /**
+     * Extract the cover art embedded in an uploaded audio file (ID3v2 APIC,
+     * FLAC PICTURE, MP4 covr, …) and queue it for save-time linking.
+     *
+     * Called from the upload step of Save, while the File/Blob is still in
+     * hand. The track's `item.pid`/Locations row only exists after
+     * `ipod_write_db`, so — exactly like a manual cover set right after an
+     * upload — the entry is drained by `applyPending()` once the databases
+     * are committed.
+     *
+     * Never throws: a missing picture is an info line, an unreadable tag or
+     * an encode failure a warning — the upload/save flow always continues.
+     *
+     * @param {Blob|File} audioFile the file that was just written to the device
+     * @param {{location: string, title?: string}} info
+     *   `location`: device-relative path under iPod_Control/Music
+     *   (e.g. `F46/idmix123456.mp3` — the Locations.itdb `location` form);
+     *   `title`: track title, for the log lines.
+     * @returns {Promise<{queued: boolean, reason: string}>}
+     */
+    async function queueEmbeddedCover(audioFile, { location, title = '' } = {}) {
+        if (!location) return { queued: false, reason: 'no-location' };
+        if (!isSupported()) return { queued: false, reason: 'unsupported' };
+
+        const label = title || location;
+        let picture = null;
+        try {
+            picture = await extractEmbeddedPicture(audioFile);
+        } catch (e) {
+            log?.(`Embedded artwork unreadable for "${label}": ${e?.message || e}`, 'warning');
+            return { queued: false, reason: 'parse-error' };
+        }
+        if (!picture) {
+            log?.(`No embedded artwork for "${label}"`, 'info');
+            return { queued: false, reason: 'none' };
+        }
+
+        let frames;
+        try {
+            const image = typeof Blob !== 'undefined'
+                ? new Blob([picture.data], { type: picture.format || 'application/octet-stream' })
+                : picture.data;
+            frames = await (encodeFrames || encodeCoverFrames)(image);
+        } catch (e) {
+            log?.(`Embedded artwork encode failed for "${label}": ${e?.message || e}`, 'warning');
+            return { queued: false, reason: 'encode-error' };
+        }
+
+        const qop = { key: `l:${location}`, location, frames, title: label };
+        const qi = pendingOps.findIndex((o) => o.key === qop.key);
+        if (qi >= 0) pendingOps[qi] = qop;
+        else pendingOps.push(qop);
+        return { queued: true, reason: 'queued' };
+    }
+
+    /**
      * Re-apply artwork state after `ipod_write_db` and before the files are
      * copied to the device. Called by the sync pipeline on every save.
      *
@@ -373,7 +443,18 @@ export function createArtworkService({ log, wasm, fsSync, paths, mountpoint = '/
             for (const op of pendingOps) {
                 let resolved = null;
                 try {
-                    resolved = library0 ? await resolveDescriptorPid(op.desc, library0) : null;
+                    if (op.location) {
+                        // Location-keyed op (embedded cover extracted during an
+                        // upload): Locations.itdb is regenerated by the
+                        // ipod_write_db that just ran — read-only lookup, no
+                        // cbk re-sign. No fallback: an unknown location stays
+                        // queued instead of risking a wrong pid.
+                        const locations = readLocationsItdb();
+                        const pid = locations ? await findItemPidByLocation(locations.bytes, op.location) : null;
+                        if (pid) resolved = { pid, method: 'location', title: op.title || '' };
+                    } else if (library0) {
+                        resolved = await resolveDescriptorPid(op.desc, library0);
+                    }
                 } catch (_) { /* retried on the next Save */ }
                 if (!resolved) {
                     stillPending.push(op);
@@ -526,6 +607,7 @@ export function createArtworkService({ log, wasm, fsSync, paths, mountpoint = '/
     return {
         isSupported,
         setCoverArt,
+        queueEmbeddedCover,
         applyPending,
         encodeCoverFrames,
         resolvePid,
@@ -534,5 +616,6 @@ export function createArtworkService({ log, wasm, fsSync, paths, mountpoint = '/
         _readArtworkDb: readArtworkDb,
         _readLibraryItdb: readLibraryItdb,
         _appliedOps: appliedOps,
+        _getPendingOps: () => pendingOps,
     };
 }
