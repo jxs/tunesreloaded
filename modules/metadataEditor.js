@@ -310,7 +310,10 @@ export function createMetadataEditor({ log, wasm, refreshCurrentView } = {}) {
             return;
         }
         if (!plan.updates.length) {
-            setStatus('Nothing to change — the fields already match the selected track(s).');
+            // Nothing to do — treat as success and dismiss (the info goes to
+            // the log so the flow doesn't dead-end in an open dialog).
+            log?.('Metadata edit: nothing to change — the fields already match.', 'info');
+            close();
             return;
         }
 
@@ -347,11 +350,13 @@ export function createMetadataEditor({ log, wasm, refreshCurrentView } = {}) {
             }
 
             if (errors.length) {
+                // Partial failure: keep the dialog open so the red status is
+                // visible and the failed tracks can be retried.
                 setStatus(`Updated ${applied} of ${plan.updates.length} track(s), ${errors.length} failed — see the console.`, true);
-            } else if (trackIds.length > 1) {
-                setStatus(`Updated ${applied} track${applied !== 1 ? 's' : ''} — press "Save Database" to write to the iPod.`);
             } else {
-                setStatus('Applied — press "Save Database" to write to the iPod.');
+                // Success: dismiss like the cover dialog does — the
+                // "press Save Database" reminder is logged below.
+                close();
             }
             log?.(`Updated metadata for ${applied} track(s) — press Save Database to write to the iPod`, 'success');
         } catch (e) {
